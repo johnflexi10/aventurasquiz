@@ -1116,8 +1116,8 @@
         <div id="startScreen">
             <h1 data-i18n="gameTitle">Aventura Quiz</h1>
             <p data-i18n-html="gameSubtitle">Explore, aprenda e avance com conhecimento!<br>Encontre caixas, responda perguntas e chegue à saída!</p>
-            <button class="btn" onclick="game.start()" data-i18n="startButton">Iniciar Aventura</button>
-            <button class="btn" id="newGameBtn" onclick="game.newGame()" style="display:none;background:rgba(255,255,255,0.15);margin-top:5px;">🔄 Nova Partida</button>
+            <button class="btn" id="startBtn" onclick="game.start()" data-i18n="startButton">Iniciar Aventura</button>
+            <button class="btn" id="newGameBtn" onclick="game.newGame()" style="display:none;background:rgba(255,255,255,0.15);margin-top:5px;">Nova Partida</button>
             <button class="btn" onclick="game.showHelp()" style="background:rgba(52,152,219,0.25);border:1px solid #3498db;margin-top:5px;">❓ Como Jogar</button>
         </div>
 
@@ -1143,6 +1143,7 @@
             <h2>⏸ PAUSADO</h2>
             <p>Pressione ESC ou clique para continuar</p>
             <button class="btn" onclick="game.togglePause()">Continuar</button>
+            <button class="btn" onclick="game.saveAndExit()" style="background:rgba(255,255,255,0.15);">Salvar e Sair</button>
         </div>
 
         <!-- Ranking Panel -->
@@ -2164,6 +2165,38 @@ const completeDB = {
                 this.lastTime = 0;
                 this.animate = this.animate.bind(this);
                 requestAnimationFrame(this.animate);
+
+                // Auto-save ao fechar ou esconder o app
+                window.addEventListener('beforeunload', () => {
+                    if (this.gameState === 'playing' || this.gameState === 'paused') {
+                        this.saveProgress();
+                    }
+                });
+                document.addEventListener('visibilitychange', () => {
+                    if (document.hidden && (this.gameState === 'playing' || this.gameState === 'paused')) {
+                        this.saveProgress();
+                    }
+                });
+
+                // Ajusta texto do botão se houver save
+                this.updateStartButtons();
+            }
+
+            updateStartButtons() {
+                const saved = this.loadProgress();
+                const startBtn = document.getElementById('startBtn');
+                const newGameBtn = document.getElementById('newGameBtn');
+
+                if (saved && saved.map) {
+                    if (startBtn) startBtn.textContent = 'Continuar Aventura';
+                    if (newGameBtn) newGameBtn.style.display = 'inline-block';
+                } else if (saved && saved.level > 1) {
+                    if (startBtn) startBtn.textContent = 'Retomar Nível ' + saved.level;
+                    if (newGameBtn) newGameBtn.style.display = 'inline-block';
+                } else {
+                    if (startBtn) startBtn.textContent = this.t('startButton');
+                    if (newGameBtn) newGameBtn.style.display = 'none';
+                }
             }
 
             loadLanguage() {
@@ -2176,9 +2209,42 @@ const completeDB = {
                     level: this.level,
                     score: this.score,
                     jokers: this.jokers,
-                    combo: this.combo
+                    combo: this.combo,
+                    player: { x: Math.round(this.player.x), y: Math.round(this.player.y) },
+                    map: this.map,
+                    doors: this.doors,
+                    boxes: this.boxes,
+                    goldenBoxes: this.goldenBoxes,
+                    jokerBoxes: this.jokerBoxes,
+                    riddles: this.riddles,
+                    obstacles: this.obstacles,
+                    exitX: this.exitX,
+                    exitY: this.exitY,
+                    timer: this.timer,
+                    timeLimit: this.timeLimit,
+                    usedQuestionIds: Array.from(this.usedQuestionIds),
+                    recentQuestionIds: this.recentQuestionIds,
+                    recentCategories: this.recentCategories,
+                    adaptiveShift: this.adaptiveShift,
+                    correctStreak: this.correctStreak,
+                    wrongStreak: this.wrongStreak,
+                    wrongAnswers: this.wrongAnswers,
+                    mandatorySolved: this.mandatorySolved
                 };
                 try { localStorage.setItem('quizAdventure_save', JSON.stringify(data)); } catch(e) {}
+            }
+
+            saveAndExit() {
+                this.saveProgress();
+                this.gameState = 'start';
+                if (this.timerInterval) clearInterval(this.timerInterval);
+                document.getElementById('pauseScreen').style.display = 'none';
+                document.getElementById('startScreen').style.display = 'flex';
+                this.closeAllPanels();
+                // Mostra botão de nova partida caso não estivesse visível
+                const btn = document.getElementById('newGameBtn');
+                if (btn) btn.style.display = 'inline-block';
+                this.updateStartButtons();
             }
 
             loadProgress() {
@@ -3497,21 +3563,77 @@ const completeDB = {
             }
 
             start() {
-                document.getElementById('startScreen').style.display = 'none';
                 const saved = this.loadProgress();
-                if (saved && saved.level > 1) {
-                    this.level = saved.level;
-                    this.score = saved.score || 0;
-                    this.jokers = saved.jokers || 0;
-                    this.combo = saved.combo || 0;
-                    this.showNotification(`Progresso carregado! Nível ${this.level}`);
+                document.getElementById('startScreen').style.display = 'none';
+
+                if (saved && saved.map) {
+                    this.resumeGame(saved);
                 } else {
-                    this.level = 1;
-                    this.score = 0;
-                    this.jokers = 0;
-                    this.combo = 0;
+                    this.level = (saved && saved.level) || 1;
+                    this.score = (saved && saved.score) || 0;
+                    this.jokers = (saved && saved.jokers) || 0;
+                    this.combo = (saved && saved.combo) || 0;
+                    this.startLevel();
                 }
-                this.startLevel();
+            }
+
+            resumeGame(saved) {
+                // Carrega estatísticas básicas
+                this.level = saved.level;
+                this.score = saved.score;
+                this.jokers = saved.jokers;
+                this.combo = saved.combo;
+                this.timer = saved.timer;
+                this.timeLimit = saved.timeLimit;
+
+                // Carrega mapa e entidades
+                this.map = saved.map;
+                this.doors = saved.doors;
+                this.boxes = saved.boxes;
+                this.goldenBoxes = saved.goldenBoxes;
+                this.jokerBoxes = saved.jokerBoxes;
+                this.riddles = saved.riddles;
+                this.obstacles = saved.obstacles;
+                this.exitX = saved.exitX;
+                this.exitY = saved.exitY;
+                this.mandatorySolved = saved.mandatorySolved;
+
+                // Carrega jogador
+                this.player.x = saved.player.x;
+                this.player.y = saved.player.y;
+                this.player.targetX = saved.player.x;
+                this.player.targetY = saved.player.y;
+                this.player.moving = false;
+
+                // Restaura sistemas de perguntas
+                this.usedQuestionIds = new Set(saved.usedQuestionIds || []);
+                this.recentQuestionIds = saved.recentQuestionIds || [];
+                this.recentCategories = saved.recentCategories || [];
+                this.adaptiveShift = saved.adaptiveShift || 0;
+                this.correctStreak = saved.correctStreak || 0;
+                this.wrongStreak = saved.wrongStreak || 0;
+                this.wrongAnswers = saved.wrongAnswers || [];
+
+                this.gameState = 'playing';
+                this.levelTheme = this.getLevelTheme(this.level);
+                this.applyLevelTheme(this.levelTheme);
+
+                // Reinicia timer se necessário
+                if (this.timerInterval) clearInterval(this.timerInterval);
+                if (this.level >= 3 && this.timer > 0) {
+                    document.getElementById('timer').style.display = 'block';
+                    document.getElementById('timeLeft').textContent = this.timer;
+                    this.timerInterval = setInterval(() => {
+                        if (!this.timerPaused && this.gameState === 'playing') {
+                            this.timer--;
+                            document.getElementById('timeLeft').textContent = this.timer;
+                            if (this.timer <= 0) this.gameOver();
+                        }
+                    }, 1000);
+                }
+
+                this.showNotification(`Bem-vindo de volta! Nível ${this.level}`);
+                this.updateUI();
             }
 
             newGame() {
@@ -3522,6 +3644,11 @@ const completeDB = {
                 this.jokers = 0;
                 this.combo = 0;
                 this.wrongAnswers = [];
+                this.usedQuestionIds = new Set();
+                this.recentCategories = [];
+                this.adaptiveShift = 0;
+                this.correctStreak = 0;
+                this.wrongStreak = 0;
                 this.startLevel();
             }
 
